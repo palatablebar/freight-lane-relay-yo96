@@ -64,7 +64,7 @@
 - `POST /api/stream/publish`：校验变更流、CAS 切换世代并物化双模段（CAS 冲突返回 HTTP 409）
 - `POST /api/index/policy`：更新索引策略并触发基于策略摘要的缓存失效与段重建
 - `GET /api/index/cache`：查询缓存命中、失效与重建计数
-- `POST /api/match` / `POST /api/match/batch`：单条与拼批不变路由检索
+- `POST /api/match` / `POST /api/match/batch`：单条与拼批不变路由检索。直连命中为空时同一响应内附带枢纽接续字段：`relay_candidate_count`（通过硬过滤的两段组合数）、`relay_hits[]`（每个组合含 `hub_city`、`first_leg`/`second_leg` 两段班次、`hub_connection_buffer_min` 同枢纽换装缓冲、`total_handling_min`、`combined_rate_per_ton` 与三路分解分及校准概率）、`relay_empty_reason`（`relay_unserved_no_hub_chain` 表示网络中不存在同枢纽两段链，`no_relay_combination_meets_buffer_capacity_or_window` 表示链存在但组合全部被 45 分钟缓冲/整票容量/时窗/停运硬条件拒绝）
 - `POST /api/weather/halt` / `GET /api/weather/receipts`：触发停运撤单回滚与查询签名凭证
 - `POST /api/pruner/compact`：扫描悬空引用并压缩墓碑与旧世代索引段
 - `POST /api/audit/snapshot`：运行守恒与零僵尸审计并可选原子落盘快照
@@ -76,3 +76,5 @@
 3. **单条与拼批逐位一致**：同一活跃世代下 `match_single(q)` 与 `match_batch([..., q, ...])` 对应结果逐字段相等。
 4. **数值稳定与空命中安全**：任意有限 Logit 校准概率和恒为 1.0；空候选集不抛异常。
 5. **零僵尸班次与容量守恒**：停运或回退完成后，活跃世代 WAL 班次集合、OD 倒排集合、向量集合及剩余吨位/方量总和严格一致，且已停运班次在实时检索中的命中数恒为 0。
+6. **直达停运的同枢纽两段接续**：直连 OD 倒排无存活命中时，匹配入口在同一请求内回退枢纽倒排，仅放行满足全部硬条件的 `起运点->枢纽` 与 `枢纽->目的地` 两段组合——两段在同一枢纽换装且 `二段发车 - 一段到达 >= 45` 分钟、两段各自余舱（吨位与方量）都能装下整票货、两段均为非墓碑 ACTIVE 且满足查询时窗与冷链/危险品约束；任一段停运、余舱不足或缓冲不够的组合一律拒绝。直连命中优先，存在直连命中时不返回接续负载。
+7. **接续排序不受余舱松紧失真**：余舱容量只作为硬过滤门槛，不进入接续评分；接续向量将余舱 slack 两维置零、SLA 仅取准点率，融合分由词面/时效向量/准点率与确定性换装时延惩罚构成，并以 `(-fused, 一段发车, 换装缓冲, 组合均价, 两段 shift_id)` 全序键决胜，保证任意输入排列下结果确定。

@@ -130,7 +130,17 @@ class TestEndToEndPlatform(unittest.TestCase):
 
                 st_m2, storm_res = _http_json(f"{base}/api/match", "POST", queries_data["queries"][1])
                 self.assertEqual(st_m2, 200)
+                # Direct G1-JINGHA corridor is tombstoned: direct hits stay empty...
                 self.assertEqual(storm_res["hits"], [])
+                # ...but the same match entry chains the two SYX hub-relay legs to preserve fulfillment.
+                self.assertGreaterEqual(storm_res["relay_candidate_count"], 1)
+                top_relay = storm_res["relay_hits"][0]
+                self.assertEqual(top_relay["hub_city"], "SYX")
+                self.assertEqual(top_relay["first_leg"]["shift_id"], "BJS-SYX-0700-R1")
+                self.assertEqual(top_relay["second_leg"]["shift_id"], "SYX-HRB-1000-R2")
+                self.assertGreaterEqual(
+                    top_relay["hub_connection_buffer_min"], 45
+                )
 
                 # Compact and audit snapshot export
                 st_cp, compact = _http_json(f"{base}/api/pruner/compact", "POST", {})
@@ -173,6 +183,15 @@ class TestEndToEndPlatform(unittest.TestCase):
             post_hits = reader.route_matcher.match_single(q_bjs_hrb)
             self.assertEqual(post_hits.active_generation, 2)
             self.assertEqual(post_hits.hits, [])
+            # Relay continuation keeps the waybill serveable through the SYX two-segment chain.
+            self.assertGreaterEqual(post_hits.relay_candidate_count, 1)
+            for combo in post_hits.relay_hits:
+                self.assertEqual(combo.hub_city, "SYX")
+                self.assertEqual(combo.first_leg.origin_city, "BJS")
+                self.assertEqual(combo.first_leg.dest_city, "SYX")
+                self.assertEqual(combo.second_leg.origin_city, "SYX")
+                self.assertEqual(combo.second_leg.dest_city, "HRB")
+                self.assertGreaterEqual(combo.hub_connection_buffer_min, 45)
 
     def test_anti_naive_counterexample_softmax_overflow_vs_stable_calibration(self) -> None:
         """Anti-naive proof (TRAP-31): naive math.exp(900) overflows while RouteMatcherService succeeds."""
@@ -250,7 +269,8 @@ class TestEndToEndPlatform(unittest.TestCase):
             )
             self.assertTrue(audit.conservation_ok)
             self.assertEqual(audit.ghost_count, 0)
-            self.assertEqual(audit.conservation.wal_shift_count, 7)
+            # 10 seed shifts minus 3 halted (G1 x2 + G30 x1) = 7, plus the two SYX relay legs = 9
+            self.assertEqual(audit.conservation.wal_shift_count, 9)
 
 
 if __name__ == "__main__":

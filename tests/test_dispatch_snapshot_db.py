@@ -159,6 +159,89 @@ class TestDispatchSnapshotDb(unittest.TestCase):
         self.assertEqual(ghost_res.segment_ghost_ids, ["BJS-HRB-01"])
         self.assertGreaterEqual(ghost_res.ghost_count, 1)
 
+    def test_relay_legs_are_scanned_by_zero_ghost_probe(self) -> None:
+        """A tombstoned relay leg must be caught even when it only appears inside a relay combination."""
+        relay_events = [
+            {
+                "event_id": "r1",
+                "shift_id": "BJS-SYX-R1",
+                "revision_seq": 1,
+                "origin_city": "BJS",
+                "dest_city": "SYX",
+                "hub_city": "SYX",
+                "corridor_code": "G25-CHANGSHEN",
+                "vehicle_bay": "BAY-R1",
+                "depart_epoch_min": 420,
+                "arrive_epoch_min": 900,
+                "capacity_tons": 22.0,
+                "remaining_tons": 13.0,
+                "capacity_cbm": 70.0,
+                "remaining_cbm": 44.0,
+                "on_time_rate": 0.94,
+                "rate_per_ton": 300.0,
+                "service_tier": "hub_relay",
+                "cold_chain": False,
+                "hazmat_certified": False,
+                "status": "ACTIVE",
+            },
+            {
+                "event_id": "r2",
+                "shift_id": "SYX-HRB-R2",
+                "revision_seq": 1,
+                "origin_city": "SYX",
+                "dest_city": "HRB",
+                "hub_city": "SYX",
+                "corridor_code": "G10-SUIMAN",
+                "vehicle_bay": "BAY-R2",
+                "depart_epoch_min": 960,
+                "arrive_epoch_min": 1500,
+                "capacity_tons": 20.0,
+                "remaining_tons": 12.0,
+                "capacity_cbm": 66.0,
+                "remaining_cbm": 40.0,
+                "on_time_rate": 0.93,
+                "rate_per_ton": 330.0,
+                "service_tier": "hub_relay",
+                "cold_chain": False,
+                "hazmat_certified": False,
+                "status": "ACTIVE",
+            },
+        ]
+        self.platform.publish_delta_batch("b-relay", relay_events)
+        # Halt the direct BJS->HRB corridor; the two relay legs now carry the waybill.
+        notice = WeatherClosureNotice(
+            alert_id="wx-g1-relay",
+            corridor_code="G1-JINGHA",
+            origin_city="BJS",
+            dest_city="HRB",
+            weather_type="BLIZZARD",
+            severity="RED",
+            issued_by="ctrl",
+            effective_from_min=400,
+            effective_until_min=1600,
+            reason="blizzard closure",
+        )
+        self.platform.halt_corridor(notice)
+
+        # Healthy state: relay chain serves BJS->HRB with zero ghosts.
+        clean = self.platform.run_audit(extra_probe_pairs=[("BJS", "HRB")])
+        self.assertTrue(clean.conservation_ok)
+        self.assertEqual(clean.ghost_count, 0)
+
+        # Simulate a leaked tombstone on the second relay leg while it still sits in the segment:
+        # the probe must surface it through relay_hits, not just direct hits.
+        active_gen, wal_shifts = self.platform.version_ring.get_active_shifts()
+        seg = self.platform.dual_index.materialize_segment(active_gen, wal_shifts)
+        ghost_res = audit_zero_ghost_routes(
+            generation_id=active_gen,
+            segment=seg,
+            tombstone_ids={"SYX-HRB-R2"},
+            matcher_service=self.platform.route_matcher,
+            probe_od_pairs=[("BJS", "HRB")],
+        )
+        self.assertIn("SYX-HRB-R2", ghost_res.matcher_ghost_ids)
+        self.assertFalse(ghost_res.zero_ghosts_ok)
+
     def test_conservation_detects_ledger_shift_count_mismatch(self) -> None:
         active_gen, wal_shifts = self.platform.version_ring.get_active_shifts()
         seg = self.platform.dual_index.materialize_segment(active_gen, wal_shifts)

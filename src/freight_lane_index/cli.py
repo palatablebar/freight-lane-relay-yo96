@@ -65,7 +65,6 @@ def run_demo_scenario(policy_path: str | None = None) -> dict[str, Any]:
         blizzard_notice = WeatherClosureNotice.from_dict(notices_data["notices"][0])
         halt_out = platform.halt_corridor(blizzard_notice)
         post_halt_storm_query = platform.route_matcher.match_single(queries[1])
-
         active_gen, active_shifts = platform.version_ring.get_active_shifts()
         tomb_ids = platform.orphan_pruner.get_tombstoned_shift_ids(active_gen)
         active_seg = platform.dual_index.materialize_segment(
@@ -90,7 +89,7 @@ def run_demo_scenario(policy_path: str | None = None) -> dict[str, Any]:
         audit_record = platform.run_audit(
             export_path=export_file,
             ledger=ledger,
-            extra_probe_pairs=[("BJS", "HRB")],
+            extra_probe_pairs=[("BJS", "HRB"), ("BJS", "SYX"), ("SYX", "HRB")],
         )
 
         return {
@@ -102,6 +101,16 @@ def run_demo_scenario(policy_path: str | None = None) -> dict[str, Any]:
             "weather_halt": halt_out,
             "post_halt_halted_corridor_hits": len(post_halt_storm_query.hits),
             "post_halt_empty_reason": post_halt_storm_query.empty_reason,
+            "post_halt_relay": {
+                "relay_candidate_count": post_halt_storm_query.relay_candidate_count,
+                "relay_hit_count": len(post_halt_storm_query.relay_hits),
+                "relay_empty_reason": post_halt_storm_query.relay_empty_reason,
+                "top_relay": (
+                    post_halt_storm_query.relay_hits[0].to_dict()
+                    if post_halt_storm_query.relay_hits
+                    else None
+                ),
+            },
             "compaction": compact_report.to_dict(),
             "audit": {
                 "audit_id": audit_record.audit_id,

@@ -71,6 +71,54 @@ class MatchHit:
 
 
 @dataclass(frozen=True)
+class RelayLeg:
+    """One leg of a two-segment hub-relay continuation (origin->hub or hub->dest)."""
+
+    leg_sequence: int
+    shift_id: str
+    corridor_code: str
+    origin_city: str
+    dest_city: str
+    hub_city: str
+    service_tier: str
+    depart_epoch_min: int
+    arrive_epoch_min: int
+    remaining_tons: float
+    remaining_cbm: float
+    rate_per_ton: float
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class RelayCombinationHit:
+    """Ranked two-segment hub transfer combination used only when the direct OD posting yields no live hit."""
+
+    rank: int
+    relay_type: str
+    hub_city: str
+    first_leg: RelayLeg
+    second_leg: RelayLeg
+    origin_depart_epoch_min: int
+    final_arrive_epoch_min: int
+    hub_connection_buffer_min: int
+    total_handling_min: int
+    combined_rate_per_ton: float
+    lexical_score: float
+    vector_score: float
+    sla_score: float
+    fused_score: float
+    calibrated_prob: float
+
+    def to_dict(self) -> dict[str, Any]:
+        payload = asdict(self)
+        payload["first_leg"] = self.first_leg.to_dict()
+        payload["second_leg"] = self.second_leg.to_dict()
+        return payload
+
+
+@dataclass(frozen=True)
 class MatchResponse:
     """Structured response for a single route query against the active generation."""
 
@@ -81,6 +129,9 @@ class MatchResponse:
     hits: list[MatchHit] = field(default_factory=list)
     calibrated_entropy: float = 0.0
     empty_reason: str = ""
+    relay_candidate_count: int = 0
+    relay_hits: list[RelayCombinationHit] = field(default_factory=list)
+    relay_empty_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -91,6 +142,9 @@ class MatchResponse:
             "hits": [hit.to_dict() for hit in self.hits],
             "calibrated_entropy": self.calibrated_entropy,
             "empty_reason": self.empty_reason,
+            "relay_candidate_count": self.relay_candidate_count,
+            "relay_hits": [hit.to_dict() for hit in self.relay_hits],
+            "relay_empty_reason": self.relay_empty_reason,
         }
 
 

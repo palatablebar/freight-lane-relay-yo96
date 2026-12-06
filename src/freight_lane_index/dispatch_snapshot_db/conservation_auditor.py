@@ -129,6 +129,12 @@ def audit_zero_ghost_routes(
         for hit in response.hits:
             if hit.shift_id in tombstone_ids:
                 matcher_ghosts.add(hit.shift_id)
+        # Hub-relay fallback is part of live retrieval: tombstoned legs must never be
+        # chained into a two-segment continuation either (zero-ghost guarantee).
+        for combo in response.relay_hits:
+            for leg in (combo.first_leg, combo.second_leg):
+                if leg.shift_id in tombstone_ids:
+                    matcher_ghosts.add(leg.shift_id)
 
     total_ghosts = len(set(segment_ghosts) | matcher_ghosts)
     return GhostRouteAuditResult(

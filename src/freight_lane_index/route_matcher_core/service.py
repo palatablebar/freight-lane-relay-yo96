@@ -11,6 +11,9 @@ from freight_lane_index.route_matcher_core.contracts import (
     MatchResponse,
     RouteQuery,
 )
+from freight_lane_index.route_matcher_core.hub_relay_ranker import (
+    rank_hub_relay_combinations,
+)
 from freight_lane_index.route_matcher_core.hybrid_ranker import (
     score_and_rank_query,
     stable_log_sum_exp,
@@ -47,6 +50,43 @@ class RouteMatcherService:
         )
         return segment, policy, tomb_ids
 
+    def _match_query_on_context(
+        self,
+        query: RouteQuery,
+        segment: DualIndexSegment,
+        policy: CorridorIndexPolicy,
+        tomb_ids: set[str],
+    ) -> MatchResponse:
+        """Direct OD posting first; only when it yields no live hit do we chain hub relay legs."""
+        direct = score_and_rank_query(
+            query=query,
+            segment=segment,
+            policy=policy,
+            tombstoned_ids=tomb_ids,
+        )
+        if direct.hits:
+            # Direct service always takes precedence; relay fallback must not inflate direct responses.
+            return direct
+        relay = rank_hub_relay_combinations(
+            query=query,
+            segment=segment,
+            policy=policy,
+            tombstoned_ids=tomb_ids,
+        )
+        # Preserve the original direct empty_reason while attaching the relay continuation payload.
+        return MatchResponse(
+            query_id=direct.query_id,
+            active_generation=direct.active_generation,
+            policy_digest=direct.policy_digest,
+            candidate_count=0,
+            hits=[],
+            calibrated_entropy=relay.calibrated_entropy,
+            empty_reason=direct.empty_reason,
+            relay_candidate_count=relay.relay_candidate_count,
+            relay_hits=relay.relay_hits,
+            relay_empty_reason=relay.relay_empty_reason,
+        )
+
     def match_single(
         self,
         query: RouteQuery,
@@ -54,12 +94,7 @@ class RouteMatcherService:
     ) -> MatchResponse:
         """Execute a single waybill route lookup against the current active generation."""
         segment, policy, tomb_ids = self._load_active_context(policy_override)
-        return score_and_rank_query(
-            query=query,
-            segment=segment,
-            policy=policy,
-            tombstoned_ids=tomb_ids,
-        )
+        return self._match_query_on_context(query, segment, policy, tomb_ids)
 
     def match_batch(
         self,
@@ -69,12 +104,7 @@ class RouteMatcherService:
         """Execute a batch of queries against one pinned generation snapshot without cross-query leakage."""
         segment, policy, tomb_ids = self._load_active_context(policy_override)
         results = [
-            score_and_rank_query(
-                query=query,
-                segment=segment,
-                policy=policy,
-                tombstoned_ids=tomb_ids,
-            )
+            self._match_query_on_context(query, segment, policy, tomb_ids)
             for query in queries
         ]
         return BatchMatchResponse(
